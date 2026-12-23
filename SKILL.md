@@ -1,75 +1,60 @@
 ---
 name: apex-code-architect
-description: >-
-  Deterministic multi-file code engineering, AST blast-radius mapping, and
-  automated verification workflow covering the most saturated domain in the AI
-  skills ecosystem (Frontend/Backend coding, testing, and Git quality). Use when
-  architecting new modules, refactoring multi-file repositories, auditing
-  cyclomatic complexity, or enforcing pre-commit code quality gates.
+description: "Before changing shared code: \"what breaks if I change this?\", \"refactor\", \"rename everywhere\", \"move this module\". Lists the dependent files and tests with a script, orders the edits, then proves nothing broke. Not for reviewing a finished diff or a one-file fix."
 ---
 
-# Apex Code Architect (Peak-Domain Skill)
+# Change impact before a multi-file edit
 
-This skill distills the proven architectural standards from the highest-density
-clusters of the AI skills ecosystem (`frontend-design`, `awesome-cursorrules`,
-`database-optimization`, `webapp-testing`, and `github-ready`) into one
-executable, deterministic engineering protocol.
+Answer in the language the request is written in.
 
-## Mandatory Negative Constraints
+The bundled script answers one question well: which files, and which tests, depend on the file about to change. Everything else here is what to do with the answer.
 
-Never violate these rules while synthesizing or refactoring code:
-1. **No Blind Multi-File Edits**: Never edit shared helpers, schemas, or API
-   contracts before calculating their AST blast radius and reverse dependents.
-2. **No Silent Complexity Spikes**: Never introduce functions with cyclomatic
-   complexity above `12` or deep nesting (`> 3` levels) without splitting helpers.
-3. **No Generic Placeholder Scaffolds**: Never leave `TODO`, mocked stubs, or
-   hardcoded credentials inside production paths.
-4. **No Unverified Claims**: Never report a module as working without running
-   automated tests or syntax/AST validation after the final edit.
+`SKILL` below is this skill's folder. The script needs Python 3 only, reads Python and JS/TS (aliases and workspaces included) and writes nothing.
 
----
-
-## 5-Stage Deterministic Engineering Workflow
-
-### Stage 1: AST Blast-Radius Mapping
-Before touching code in an existing repository, map its dependency topology and
-complexity hotspots using the bundled AST analyzer:
+## 1. Before editing
 
 ```bash
-python ./scripts/ast_blast_radius.py <target_dir> --format markdown
+python3 SKILL/scripts/ast_blast_radius.py REPO --file path/to/file.ts   # repeat --file as needed
+python3 SKILL/scripts/ast_blast_radius.py REPO                          # overview of an unknown repo
 ```
 
-Review the output for:
-- **Hub Files (High Reverse-Dependency Count)**: Changes here ripple across
-  downstream modules; require strict interface preservation.
-- **Complexity Hotspots (`complexity >= 10`)**: Candidates for decomposition.
+Then search the names you will change as plain text (`rg -n "oldName" .`). The script sees imports. It cannot see HTTP routes, SQL, JSON keys, config strings, dynamic imports, templates, or a client living in another repo.
 
-### Stage 2: Contract-First Atomic Synthesis
-1. Define data contracts, types, and boundary schemas first.
-2. Keep each function single-purpose (`<= 35` lines target) with shallow early
-   returns instead of nested `if/else` ladders.
-3. Extract shared patterns into parameterized helpers rather than duplicating
-   near-identical code blocks.
-4. Consult [Peak Coding Patterns](./references/peak_coding_patterns.md) for
-   frontend, backend, and testing invariants.
+| What you find | What to do |
+|---|---|
+| No dependents, no text match | Edit directly |
+| Dependents reached by tests | Run those tests first. Without a green run before, a red run after proves nothing |
+| Dependents without tests | Write one test at the caller's level that records today's behaviour, see it pass, then edit |
+| Broken imports already listed | Note them now, so they are not blamed on your change later |
 
-### Stage 3: Edge-Case & Unit Verification
-1. Write deterministic unit tests covering boundary inputs, empty states,
-   error branches, and round-trip invariants.
-2. Execute the project test suite cleanly (`python -m unittest`, `pytest`, or
-   `npm test`).
+## 2. Choose the order of the edits
 
-### Stage 4: Complexity & Hygiene Gate
-Re-run the AST analyzer after your edits to verify no complexity regressions or
-broken imports were introduced:
+- **Private code**: change it and its callers in one step.
+- **A contract someone else reads** (exported signature, JSON shape, database column, event name, URL): add the new form beside the old one, move the callers, remove the old form last. Each step must work alone, because the old mobile app, the cached page or the second server is still running the previous version.
+- **Database column**: add nullable, write both, backfill, read the new one, stop writing the old one, drop it in a later release.
+- Never rename and change behaviour in the same step: when a test turns red, you could not tell which one did it.
+- Do not mix in cleanups nobody asked for. List them at the end.
+
+## 3. After editing
 
 ```bash
-python ./scripts/ast_blast_radius.py <target_dir> --max-complexity 12 --strict
+python3 SKILL/scripts/ast_blast_radius.py REPO --changed --strict       # against HEAD, or --changed main
 ```
 
-### Stage 5: Self-Repair Loop (Max 2 Attempts)
-If Stage 3 or Stage 4 fails:
-1. Inspect the exact failing AST node, line number, or assertion diff.
-2. Apply a surgical fix targeting the root cause (never silence errors with
-   broad `try/except: pass` blocks).
-3. Re-run Stages 3 and 4 until exit code `0`.
+Exit 1 means an import broke, a file no longer parses, or a function you touched went over the limit and got worse. Then run the tests it listed, the type check and the build.
+
+- Complexity: 12 is a signal, not a goal. Only the difference counts. Do not split a readable function just to please the number, and do not touch an old complex function you did not need to change. In JS the count is approximate and inline callbacks count in the enclosing function, so large React components score high.
+- If a check fails, fix the cause. After two failed attempts at the same failure, stop and show the exact error: a third guess usually hides the problem.
+- No `TODO`, stub, swallowed exception or hard-coded secret in delivered code.
+
+## 4. Report
+
+In the user's language. Brief on what went well, complete on what did not:
+
+1. What changed, and the order used.
+2. Dependents: how many, which ones were edited, which were checked and left alone.
+3. Commands run and their real result, including anything already broken before.
+4. For each remaining risk (routes, config, another repo, a phone build): what could break, and why the checks cannot see it.
+5. How to go back (commit or file), and the next step if the old form still has to be removed.
+
+If a check was not run, write "not run" and why. Without access to the repo, give the plan and the exact commands, and say that the dependents are still unknown.
